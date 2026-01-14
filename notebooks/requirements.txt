@@ -1,0 +1,9 @@
+redis
+kafka-python
+pymongo
+pandas
+fastapi
+uvicorn
+prometheus-fastapi-instrumentator
+streamlit
+requests

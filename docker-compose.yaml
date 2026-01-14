@@ -1,0 +1,151 @@
+version: '3.8'
+
+services:
+  # --- ZOOKEEPER & KAFKA (Streaming) ---
+  zookeeper:
+    image: bitnamilegacy/zookeeper:latest
+    container_name: zookeeper
+    environment:
+      - ALLOW_ANONYMOUS_LOGIN=yes
+    ports:
+      - "2181:2181"
+    networks:
+      - bigdata-net
+
+  kafka:
+    image: bitnamilegacy/kafka:3.2.3-debian-12-r27
+    container_name: kafka
+    environment:
+      - KAFKA_CFG_ZOOKEEPER_CONNECT=zookeeper:2181
+      - ALLOW_PLAINTEXT_LISTENER=yes
+      - KAFKA_CFG_LISTENERS=PLAINTEXT://:9092
+      - KAFKA_CFG_ADVERTISED_LISTENERS=PLAINTEXT://kafka:9092
+    ports:
+      - "9092:9092"
+    depends_on:
+      - zookeeper
+    networks:
+      - bigdata-net
+
+  # --- MONGODB (Batch Storage) ---
+  mongodb:
+    image: mongo:latest
+    container_name: mongodb
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongodb_data:/data/db
+    networks:
+      - bigdata-net
+
+  # --- REDIS (Speed Storage) ---
+  redis:
+    image: redis:alpine
+    container_name: redis
+    ports:
+      - "6379:6379"
+    networks:
+      - bigdata-net
+
+  # --- SPARK CLUSTER ---
+  
+  # Spark Master (Quản lý)
+  spark-master:
+    image: bitnamilegacy/spark:3.5.0-debian-12-r17
+    container_name: spark-master
+    environment:
+      - SPARK_MODE=master
+      - SPARK_RPC_AUTHENTICATION_ENABLED=no
+      - SPARK_SSL_ENABLED=no
+    ports:
+      - "8080:8080" # Master UI
+      - "7077:7077" # Driver port
+    volumes:
+      - ${PWD}/notebooks:/home/jovyan/work
+      - ${PWD}/data:/home/jovyan/data
+    networks:
+      - bigdata-net
+
+  # Spark Worker
+  spark-worker:
+    image: bitnamilegacy/spark:3.5.0-debian-12-r17
+    environment:
+      - SPARK_MODE=worker
+      - SPARK_MASTER_URL=spark://spark-master:7077
+      - SPARK_WORKER_MEMORY=1G  # mem limit 
+      - SPARK_WORKER_CORES=1    # core limit
+      - SPARK_RPC_AUTHENTICATION_ENABLED=no
+      - SPARK_SSL_ENABLED=no
+    volumes:
+      - ${PWD}/notebooks:/home/jovyan/work
+      - ${PWD}/data:/home/jovyan/data
+    depends_on:
+      - spark-master
+    networks:
+      - bigdata-net
+
+  # --- SPARK & JUPYTER (Processing & Coding) ---
+  # Spark, Python, Jupyter
+  spark-jupyter:
+    image: jupyter/pyspark-notebook:latest
+    container_name: spark-jupyter
+    user: root
+    environment:
+      - JUPYTER_ENABLE_LAB=yes
+    ports:
+      - "8888:8888" # Jupyter Lab
+      - "4040:4040" # Spark UI
+      - "8000:8000" # FastAPI
+      - "8501:8501" # Streamlit
+    volumes:
+      - ${PWD}/notebooks:/home/jovyan/work
+      - ${PWD}/requirements.txt:/home/jovyan/work/requirements.txt
+      - ${PWD}/data:/home/jovyan/data
+    networks:
+      - bigdata-net
+
+  # --- MONITORING STACK ---
+  # Prometheus
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: prometheus
+    volumes:
+      - ${PWD}/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
+    ports:
+      - "9090:9090"
+    networks:
+      - bigdata-net
+
+  # Grafana
+  grafana:
+    image: grafana/grafana:latest
+    container_name: grafana
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+    depends_on:
+      - prometheus
+    networks:
+      - bigdata-net
+
+  # cAdvisor (CPU/RAM)
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:latest
+    container_name: cadvisor
+    ports:
+      - "8081:8080"
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+    networks:
+      - bigdata-net
+
+networks:
+  bigdata-net:
+    driver: bridge
+
+volumes:
+  mongodb_data:
